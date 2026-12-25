@@ -7,6 +7,4 @@
     <Project Path="tests/OrderImporter.IntegrationTests/OrderImporter.IntegrationTests.csproj" />
     <Project Path="tests/OrderImporter.UnitTests/OrderImporter.UnitTests.csproj" />
   </Folder>
-  <Project Path="MyApp.test/MyApp.test.csproj" />
-  <Project Path="MyApp/MyApp.csproj" />
 </Solution>
