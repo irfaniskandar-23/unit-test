@@ -15,9 +15,9 @@ I write all the code and tests myself.
 ## 1. What the app does
 
 ```
-orders.csv → File check → Cleaner → Parser → Validators → Order (totals) → PostgreSQL
-                 │                     │          │                            │
-                 └─────────────────────┴──────────┴── every rejection ─────────┴──→ orders.error
+orders.csv → File check → Normalizer → Parser → Validators → Order (totals) → PostgreSQL
+                 │                        │          │                            │
+                 └────────────────────────┴──────────┴── every rejection ─────────┴──→ orders.error
 ```
 
 ### Sample input: `orders.csv`
@@ -76,7 +76,7 @@ If the header is right but one row has the wrong number of columns, only that ro
 
 ### Row rules
 
-| Field | Clean / parse | Valid when |
+| Field | Normalize / parse | Valid when |
 |---|---|---|
 | OrderNo | trim, uppercase | `ORD-` + 4 digits |
 | OrderDate | accepts `yyyy-MM-dd`, `dd/MM/yyyy`, `d MMM yyyy` | not in the future, at most 365 days old |
@@ -138,7 +138,7 @@ Don't block words such as `DROP` or `script`. That would reject real names like 
 
 ```
 src/
-  OrderImporter/                     File, Cleaning, Parsing, Validation, Orders, Storage, Errors, Program.cs
+  OrderImporter/                     File, Normalization, Parsing, Validation, Orders, Storage, Errors, Program.cs
 tests/
   OrderImporter.UnitTests/           no Docker, no disk, runs in milliseconds
   OrderImporter.IntegrationTests/    real PostgreSQL and real files
@@ -150,7 +150,7 @@ tests/
 | Piece | Job | Tested by |
 |---|---|---|
 | `CsvFileChecker` | checks the file extension and header before any rows are read | unit |
-| `FieldCleaner` | tidies text; never rejects anything | unit |
+| `OrderNormalizer` | tidies text; never rejects anything | unit |
 | `OrderRowParser` | text → typed `OrderRow`, or parsing errors | unit |
 | `OrderRowValidator` | row rules (FluentValidation) | unit |
 | `OrderValidator` | whole-order rules (FluentValidation) | unit |
@@ -258,9 +258,9 @@ Branch: `feat/order-importer-setup`
 
 **Done when:** `dotnet build` and `dotnet test` pass.
 
-### Milestone 1: File check and cleaning (unit tests)
+### Milestone 1: File check and normalization (unit tests)
 
-Branch: `feat/file-check-and-cleaning`
+Branch: `feat/file-check-and-normalization`
 
 Plain C#, no libraries.
 
@@ -271,7 +271,7 @@ Plain C#, no libraries.
 - [x] A missing column, an extra column and two swapped columns give `WrongHeader`
 - [x] An empty or blank header gives `Empty`
 
-`FieldCleaner`:
+`OrderNormalizer`:
 
 - [ ] Order number and SKU: spaces, lowercase, already clean
 - [ ] Customer: spaces at the ends, repeated spaces inside
@@ -279,7 +279,7 @@ Plain C#, no libraries.
 - [ ] Phone: dashes, spaces, leading `0`, already starts with `+60`, blank
 - [ ] Currency: `RM`, `rm`, `S$`, `MYR`, unknown value left alone
 
-**Done when:** every file rule and cleaning rule has a test. Use `[Theory]` for similar cases.
+**Done when:** every file rule and normalization rule has a test. Use `[Theory]` for similar cases.
 
 ### Milestone 2: Parsing and row validation (unit tests)
 
@@ -338,7 +338,7 @@ Branch: `feat/order-rules`
 
 Branch: `feat/importer`
 
-Mock `IOrderRepository` and `IErrorLog` with NSubstitute. Use the real cleaner, parser and validators.
+Mock `IOrderRepository` and `IErrorLog` with NSubstitute. Use the real normalizer, parser and validators.
 
 - [ ] A valid order is saved once and logs nothing
 - [ ] A rejected order is logged and never saved
