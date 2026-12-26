@@ -15,9 +15,9 @@ I write all the code and tests myself.
 ## 1. What the app does
 
 ```
-orders.csv → Cleaner → Parser → Validators → Order (totals) → PostgreSQL
-                          │          │                            │
-                          └──────────┴── every rejection ─────────┴──→ orders.error
+orders.csv → File check → Cleaner → Parser → Validators → Order (totals) → PostgreSQL
+                 │                     │          │                            │
+                 └─────────────────────┴──────────┴── every rejection ─────────┴──→ orders.error
 ```
 
 ### Sample input: `orders.csv`
@@ -60,20 +60,46 @@ Line 5 | ORD-1003 | Discount  | Must be between 0 and 50 (was 80)
 
 ## 2. Rules
 
+### File rules
+
+These run first. If one fails, the whole file is rejected and nothing is imported.
+
+| Check | Result when it fails |
+|---|---|
+| File extension is `.csv` (any case) | `Invalid` |
+| File is not empty | `Empty` |
+| Header has the expected column names in the expected order | `WrongHeader` |
+
+Counting the header columns isn't enough: if `Customer` and `Email` swap places, there are still 10 columns but the data is mapped wrongly.
+
+If the header is right but one row has the wrong number of columns, only that row's order is rejected. The parser checks this, because the comma in `"1,299.90"` doesn't separate columns.
+
 ### Row rules
 
 | Field | Clean / parse | Valid when |
 |---|---|---|
 | OrderNo | trim, uppercase | `ORD-` + 4 digits |
 | OrderDate | accepts `yyyy-MM-dd`, `dd/MM/yyyy`, `d MMM yyyy` | not in the future, at most 365 days old |
-| Customer | trim, collapse repeated spaces | not empty |
-| Email | trim, lowercase | valid format |
+| Customer | trim, collapse repeated spaces | not empty, doesn't start with `=`, `+`, `-` or `@`, has no `<` or `>` |
+| Email | trim, lowercase | valid format, doesn't start with `=`, `+`, `-` or `@` |
 | Phone | strip spaces and dashes, leading `0` → `+60` | optional; if present, `+` and 8-15 digits |
 | Sku | trim, uppercase | 2 letters, `-`, 4 digits |
 | Qty | whole number | 1-1000, and at least 10 when the discount is above 20% |
 | UnitPrice | remove thousands commas | above 0, at most 2 decimals |
 | Currency | trim, uppercase, `RM` → `MYR`, `S$` → `SGD` | `MYR`, `SGD` or `USD` |
 | Discount | `10%` or `10` → 10, blank → 0 | 0-50 |
+
+### Security
+
+Scripts inside a CSV never run in this app, because it only reads them as text. These are the real risks:
+
+| Risk | Example | Protection |
+|---|---|---|
+| SQL injection | `'); DROP TABLE orders;--` | SQL parameters, never SQL built by joining strings |
+| Formulas that run when the data is opened in Excel | `=HYPERLINK(...)` | the Customer and Email rules above |
+| HTML that runs if the data is shown on a web page | `<script>` | the Customer rule above |
+
+Don't block words such as `DROP` or `script`. That would reject real names like "Drop Shipping Sdn Bhd". Names like `O'Brien` must be accepted too.
 
 ### Whole-order rules
 
@@ -97,14 +123,14 @@ Line 5 | ORD-1003 | Discount  | Must be between 0 and 50 (was 80)
 
 ### The `.error` file
 
-- It logs parsing errors, validation errors, duplicate orders and database failures.
+- It logs rejected files, parsing errors, validation errors, duplicate orders and database failures.
 - Each run replaces the old file. A clean run leaves no file.
 - Errors are written as they happen, so a crash halfway doesn't lose them.
 
 ### Exit codes
 
 - `0`: the import finished, even if some orders were rejected.
-- `1`: the import couldn't finish, for example because the database is down.
+- `1`: the import couldn't finish, for example because the file was rejected or the database is down.
 
 ---
 
@@ -112,19 +138,18 @@ Line 5 | ORD-1003 | Discount  | Must be between 0 and 50 (was 80)
 
 ```
 src/
-  OrderImporter/                     Cleaning, Parsing, Validation, Orders, Storage, Errors, Program.cs
+  OrderImporter/                     File, Cleaning, Parsing, Validation, Orders, Storage, Errors, Program.cs
 tests/
   OrderImporter.UnitTests/           no Docker, no disk, runs in milliseconds
   OrderImporter.IntegrationTests/    real PostgreSQL and real files
   OrderImporter.EndToEndTests/       app container + PostgreSQL container
 ```
 
-The existing `MyApp` and `MyApp.test` projects stay as they are.
-
 ### Who does what
 
 | Piece | Job | Tested by |
 |---|---|---|
+| `CsvFileChecker` | checks the file extension and header before any rows are read | unit |
 | `FieldCleaner` | tidies text; never rejects anything | unit |
 | `OrderRowParser` | text → typed `OrderRow`, or parsing errors | unit |
 | `OrderRowValidator` | row rules (FluentValidation) | unit |
@@ -200,12 +225,18 @@ Keep this SQL in `DatabaseSchema.EnsureCreatedAsync(connection)` only. `Program.
 
 One branch and one PR per milestone. Run `dotnet build` and `dotnet test` before each push.
 
+For each behaviour:
+
+1. **Skeleton:** write just enough code to compile, with no logic.
+2. **Red:** write one test and watch it fail.
+3. **Green:** write the simplest logic that passes.
+4. **Refactor:** tidy up while the tests stay green.
+
 ### Milestone 0: Setup
 
 Branch: `feat/order-importer-setup`
 
 - [ ] `git fetch`, then `git switch -c feat/order-importer-setup origin/main`
-- [ ] Keep the uncommitted `MyApp/Program.cs` edit out of the commits.
 - [ ] Pin the SDK, because this machine defaults to .NET 11 and CI uses .NET 10:
 
   ```
@@ -227,11 +258,20 @@ Branch: `feat/order-importer-setup`
 
 **Done when:** `dotnet build` and `dotnet test` pass.
 
-### Milestone 1: Cleaning (unit tests)
+### Milestone 1: File check and cleaning (unit tests)
 
-Branch: `feat/field-cleaning`
+Branch: `feat/file-check-and-cleaning`
 
-Plain C#, no libraries. Write each test first, watch it fail, then write the code.
+Plain C#, no libraries.
+
+`CsvFileChecker`:
+
+- [x] Extension: `.csv` and `.CSV` are accepted; `.xlsx` gives `Invalid`
+- [x] The correct header is accepted
+- [x] A missing column, an extra column and two swapped columns give `WrongHeader`
+- [x] An empty or blank header gives `Empty`
+
+`FieldCleaner`:
 
 - [ ] Order number and SKU: spaces, lowercase, already clean
 - [ ] Customer: spaces at the ends, repeated spaces inside
@@ -239,7 +279,7 @@ Plain C#, no libraries. Write each test first, watch it fail, then write the cod
 - [ ] Phone: dashes, spaces, leading `0`, already starts with `+60`, blank
 - [ ] Currency: `RM`, `rm`, `S$`, `MYR`, unknown value left alone
 
-**Done when:** every cleaning rule has a test. Use `[Theory]` for similar cases.
+**Done when:** every file rule and cleaning rule has a test. Use `[Theory]` for similar cases.
 
 ### Milestone 2: Parsing and row validation (unit tests)
 
@@ -253,6 +293,7 @@ Parser:
 - [ ] Quantity `abc` and `1.5` give an error
 - [ ] Discount `10%`, `10`, blank and `abc`
 - [ ] A row with two unparseable fields reports both
+- [ ] A row with too few or too many columns gives an error, but `"1,299.90"` counts as one column
 
 `OrderRowValidator`:
 
@@ -264,6 +305,8 @@ Parser:
 - [ ] Date: today, tomorrow, 365 days ago, 366 days ago
 - [ ] Price: 0, 0.01, 1.999
 - [ ] Order number, SKU, phone, currency and email: valid and invalid examples
+- [ ] Customer: `=HYPERLINK(...)` and `<script>` are rejected; `O'Brien` and `Drop Shipping Sdn Bhd` are accepted
+- [ ] Email: `=a@example.com` is rejected
 - [ ] A row with several bad fields reports all of them
 
 **Watch out for:**
@@ -320,6 +363,7 @@ Start Docker Desktop first.
 - [ ] Calling `EnsureCreatedAsync` twice works
 - [ ] A saved order can be read back with all its lines and exact amounts
 - [ ] An order without a phone number can be saved
+- [ ] SQL injection: a customer named `'); DROP TABLE orders;--` is saved as plain text and the table still exists
 - [ ] Saving the same order number twice returns `false` and leaves one order
 - [ ] If a line fails, the order isn't saved either. Force this by saving a line with quantity 0, which breaks the table's `CHECK` rule.
 
@@ -352,6 +396,7 @@ Branch: `feat/end-to-end`
 - [ ] Start the app and PostgreSQL containers on one Docker network
 - [ ] Mixed file: check the exit code, console output, database rows and `.error` contents
 - [ ] Clean file: exit code 0 and no `.error` file
+- [ ] Wrong header: exit code 1, nothing is saved and the reason is in the `.error` file
 - [ ] Database unavailable: exit code 1 and the failure is in the `.error` file
 
 **Watch out for:**
@@ -368,7 +413,7 @@ Branch: `ci/split-test-steps`
 
 `ci.yml` already runs `dotnet test` on every push, and GitHub's Ubuntu runners include Docker, so earlier milestones are already tested in CI.
 
-- [ ] Split the tests into separate steps, fastest first: unit (including `MyApp.test`), integration, end to end
+- [ ] Split the tests into separate steps, fastest first: unit, integration, end to end
 - [ ] Break a unit test on purpose and confirm that the PR goes red and the later steps are skipped
 - [ ] Fix it and confirm that the PR goes green
 
